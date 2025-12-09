@@ -1,0 +1,230 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// SQLite doesn't support enums, using String with @default
+
+model Division {
+  id        String     @id @default(cuid())
+  name      String
+  code      String     @unique
+  parentId  String?
+  parent    Division?  @relation("DivisionHierarchy", fields: [parentId], references: [id])
+  children  Division[] @relation("DivisionHierarchy")
+  users     User[]
+  missions  Mission[]
+  tasks     Task[]
+  rules     AlertRule[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         String    @default("ANALYST") // ADMIN, COMMANDER, ANALYST, VIEWER
+  status       String    @default("ACTIVE")
+  divisionId   String?
+  division     Division? @relation(fields: [divisionId], references: [id])
+
+  tasksCreated  Task[]   @relation("TasksCreated")
+  tasksAssigned Task[]   @relation("TasksAssigned")
+  auditLogs     AuditLog[] @relation("AuditActor")
+  notifications Notification[]
+  rulesCreated  AlertRule[] @relation("RulesCreated")
+  events        MissionEvent[] @relation("EventActor")
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Mission {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  description String
+  divisionId  String
+  division    Division @relation(fields: [divisionId], references: [id])
+  aois        AOI[]
+  alerts      Alert[]
+  tasks       Task[]
+  events      MissionEvent[]
+  rules       AlertRule[]
+  status      String   @default("ACTIVE")
+  startTime   DateTime
+  endTime     DateTime?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AOI {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  lat         Float
+  lon         Float
+  missionId   String?
+  mission     Mission? @relation(fields: [missionId], references: [id])
+  alerts      Alert[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Alert {
+  id          String         @id @default(cuid())
+  title       String
+  description String?
+  severity    String // LOW, MEDIUM, HIGH, CRITICAL
+  category    String
+  detectedAt  DateTime
+  status      String         @default("NEW")
+  aoiId       String
+  aoi         AOI            @relation(fields: [aoiId], references: [id])
+  missionId   String?
+  mission     Mission?       @relation(fields: [missionId], references: [id])
+  taskId      String?        @unique
+  task        Task?          @relation(fields: [taskId], references: [id])
+  dataSourceId String?
+  dataSource  DataSource?    @relation(fields: [dataSourceId], references: [id])
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Satellite {
+  id          String   @id @default(cuid())
+  name        String
+  noradId     String?  // optional for realism
+  type        String   // "SAR", "EO", "RF", "MSI", etc
+  orbitAlt    Float?   // in meters (for simple circular orbit demo)
+  inclination Float?   // degrees
+  raan        Float?   // right ascension of ascending node, degrees
+  color       String?  // optional hex/string for UI
+  tasks       Task[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Task {
+  id                   String       @id @default(cuid())
+  title                String
+  description          String?
+  status               String   @default("OPEN") // OPEN, IN_PROGRESS, BLOCKED, DONE
+  priority             String @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  dueAt                DateTime?
+
+  createdById          String
+  createdBy            User         @relation("TasksCreated", fields: [createdById], references: [id])
+
+  assignedToUserId     String?
+  assignedToUser        User?        @relation("TasksAssigned", fields: [assignedToUserId], references: [id])
+
+  assignedToDivisionId String?
+  assignedToDivision   Division?    @relation(fields: [assignedToDivisionId], references: [id])
+
+  missionId            String?
+  mission              Mission?     @relation(fields: [missionId], references: [id])
+
+  alertId              String?       @unique
+  alert                Alert?
+
+  satelliteId          String?
+  satellite            Satellite?    @relation(fields: [satelliteId], references: [id])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  actor       User?    @relation("AuditActor", fields: [actorUserId], references: [id])
+  action      String
+  entityType  String
+  entityId    String?
+  metadata    String?    // JSON string
+
+  createdAt   DateTime @default(now())
+}
+
+model AlertRule {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  enabled     Boolean  @default(true)
+  priority    Int      @default(0) // Higher priority runs first
+
+  // Conditions
+  severity    String? // LOW, MEDIUM, HIGH, CRITICAL
+  category    String?
+  missionId   String?
+  mission     Mission? @relation(fields: [missionId], references: [id])
+  aoiId       String?
+
+  // Actions
+  autoCreateTask      Boolean  @default(false)
+  taskTitleTemplate   String?
+  taskDescriptionTemplate String?
+  taskPriority        String? // LOW, MEDIUM, HIGH, CRITICAL
+  assignToDivisionId  String?
+  assignToDivision    Division? @relation(fields: [assignToDivisionId], references: [id])
+  assignToRole        String? // ADMIN, COMMANDER, ANALYST, VIEWER
+
+  createdById String
+  createdBy   User     @relation("RulesCreated", fields: [createdById], references: [id])
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  type        String   // TASK_ASSIGNED, ALERT_ESCALATED, TASK_STATUS_CHANGED, etc.
+  title       String
+  message     String
+  read        Boolean  @default(false)
+  metadata    String?    // Links to entity (taskId, alertId, etc.) - JSON string
+
+  createdAt   DateTime @default(now())
+}
+
+model MissionEvent {
+  id          String   @id @default(cuid())
+  missionId   String
+  mission     Mission  @relation(fields: [missionId], references: [id])
+  eventType   String   // ALERT_CREATED, TASK_CREATED, TASK_STATUS_CHANGED, RULE_TRIGGERED, etc.
+  timestamp   DateTime @default(now())
+  actorUserId String?
+  actor       User?    @relation("EventActor", fields: [actorUserId], references: [id])
+  entityType String   // Alert, Task, Rule, etc.
+  entityId   String?
+  metadata   String?     // Full snapshot of the entity at time of event - JSON string
+
+  createdAt   DateTime @default(now())
+}
+
+model DataSource {
+  id          String   @id @default(cuid())
+  name        String
+  type        String   // SAR, EO, AIS, OSINT, etc.
+  config      String?    // Configuration as JSON string
+  enabled     Boolean  @default(true)
+  alerts      Alert[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
