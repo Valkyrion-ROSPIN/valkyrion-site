@@ -3,15 +3,15 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import type { Alert } from "@/lib/types/alerts"; 
+import type { Alert } from "@/lib/types/alerts";
 import type { AOI } from "@/lib/types/aois";
 import { Button } from "@/components/ui/button";
-import { 
-  Layers, 
-  ZoomIn, 
-  ZoomOut, 
-  Maximize2, 
-  Grid3x3, 
+import {
+  Layers,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Grid3x3,
   MapPin,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -71,9 +71,16 @@ export function GlobePanel({
       if (destroyed || !containerRef.current) return;
 
       cesiumRef.current = Cesium;
+      const ionToken = process.env.NEXT_PUBLIC_CESIUM_ION_TOKEN;
       Cesium.buildModuleUrl.setBaseUrl('/Cesium/');
-      Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJhM2RlMjE2Yi1hZjk4LTQ1NmYtYjY5Mi0xNzI2ZjA2NDlkODYiLCJpZCI6MzY0OTM1LCJpYXQiOjE3NjQzNzM2NzB9.CN0t0PFKAEbyNQEC66dlsiyGlEBvXxJvCI5EcrZpzHY';
-      
+      if (ionToken) {
+        Cesium.Ion.defaultAccessToken = ionToken;
+      }
+
+      const terrainProvider = ionToken
+        ? await Cesium.createWorldTerrainAsync()
+        : new Cesium.EllipsoidTerrainProvider();
+
       const viewer = new Cesium.Viewer(containerRef.current, {
         animation: false,
         timeline: false,
@@ -86,7 +93,7 @@ export function GlobePanel({
         vrButton: false,
         infoBox: false,
         selectionIndicator: false,
-        terrainProvider: await Cesium.createWorldTerrainAsync(),
+        terrainProvider,
       });
 
       // Enhanced styling for military/intelligence look
@@ -103,29 +110,16 @@ export function GlobePanel({
       // Dark theme imagery - use default or simple provider
       viewer.imageryLayers.removeAll();
       try {
-        // Try to use Ion imagery if available and properly initialized
-        if (Cesium.IonImageryProvider && Cesium.Ion.defaultAccessToken) {
-          const imageryProvider = new Cesium.IonImageryProvider({ assetId: 2 });
-          // Check if provider is properly initialized before adding
-          if (imageryProvider && imageryProvider.ready) {
-            viewer.imageryLayers.addImageryProvider(imageryProvider);
-          } else {
-            // Wait for provider to be ready
-            imageryProvider.readyPromise.then(() => {
-              if (!destroyed && viewerRef.current) {
-                viewer.imageryLayers.addImageryProvider(imageryProvider);
-              }
-            }).catch(() => {
-              // Silently fail - use default imagery
-            });
-          }
-        } else {
-          // Fallback to default imagery
-          console.warn('IonImageryProvider not available, using default imagery');
-        }
+        const imageryProvider = ionToken
+          ? await Cesium.IonImageryProvider.fromAssetId(2)
+          : new Cesium.OpenStreetMapImageryProvider({ url: "https://a.tile.openstreetmap.org/" });
+
+        viewer.imageryLayers.addImageryProvider(imageryProvider);
       } catch (error) {
-        console.warn('Failed to load Ion imagery, using default:', error);
-        // Fallback to default imagery - viewer already has default
+        console.warn('Failed to load preferred imagery, using OSM fallback:', error);
+        viewer.imageryLayers.addImageryProvider(
+          new Cesium.OpenStreetMapImageryProvider({ url: "https://a.tile.openstreetmap.org/" })
+        );
       }
 
       // Click handler
@@ -150,7 +144,7 @@ export function GlobePanel({
           const isAlert = picked.id.properties?.isAlert?.getValue?.() ?? false;
           const alertId = picked.id.properties?.alertId?.getValue?.() ?? picked.id.id ?? null;
           setHoveredAlert(isAlert && alertId ? alertId : null);
-          
+
           // Get coordinates
           const cartesian = viewer.camera.pickEllipsoid(movement.endPosition, viewer.scene.globe.ellipsoid);
           if (cartesian) {
@@ -327,14 +321,13 @@ export function GlobePanel({
       if (alert.lat == null || alert.lon == null || !Number.isFinite(alert.lat) || !Number.isFinite(alert.lon)) return;
 
       const isSelected = selectedAlertId === alert.id;
-      const isHovered = hoveredAlert === alert.id;
       const severity = String(alert.severity).toLowerCase();
       const alertColor = getSeverityColor(alert.severity);
       const categoryIcon = getCategoryIcon(alert.category);
 
       // Main alert point with pulsing animation for critical
-      const pointSize = isSelected ? 18 : isHovered ? 16 : severity === 'critical' ? 14 : 12;
-      
+      const pointSize = isSelected ? 18 : severity === 'critical' ? 14 : 12;
+
       viewer.entities.add({
         id: alert.id,
         position: Cesium.Cartesian3.fromDegrees(alert.lon, alert.lat),
@@ -454,7 +447,7 @@ export function GlobePanel({
         animationFrameRef.current = null;
       }
     };
-  }, [alerts, aois, selectedAlertId, showGrid, showAOIs, showLabels, hoveredAlert]);
+  }, [alerts, aois, selectedAlertId, showGrid, showAOIs, showLabels]);
 
   // Camera controls
   const zoomIn = useCallback(() => {
@@ -492,7 +485,7 @@ export function GlobePanel({
         ref={containerRef}
         className="h-full w-full rounded-xl border border-slate-700/60 bg-slate-950/80"
       />
-      
+
       {/* Control Panel */}
       <div className="absolute top-2 right-2 flex flex-col gap-2 z-10">
         <div className="valk-panel p-1.5 flex flex-col gap-1">
@@ -524,7 +517,7 @@ export function GlobePanel({
             <Maximize2 className="h-4 w-4" />
           </Button>
         </div>
-        
+
         <div className="valk-panel p-1.5 flex flex-col gap-1">
           <Button
             variant="ghost"
